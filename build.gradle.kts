@@ -8,17 +8,12 @@ version = "0.1.0"
 
 repositories {
     mavenCentral()
-    // TamboUI is currently snapshot-only
-    maven {
-        url = uri("https://central.sonatype.com/repository/maven-snapshots/")
-        mavenContent { snapshotsOnly() }
-    }
 }
 
 dependencies {
     // TUI front-end (engine itself uses none of this)
-    implementation("dev.tamboui:tamboui-toolkit:0.4.0-SNAPSHOT")
-    runtimeOnly("dev.tamboui:tamboui-jline3-backend:0.4.0-SNAPSHOT")
+    implementation("dev.tamboui:tamboui-toolkit:0.4.0")
+    runtimeOnly("dev.tamboui:tamboui-jline3-backend:0.4.0")
 
     // application.yml config (loaded as a Map -> native-image friendly)
     implementation("org.yaml:snakeyaml:2.3")
