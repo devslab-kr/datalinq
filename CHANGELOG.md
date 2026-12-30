@@ -8,6 +8,8 @@ and the project aims to adhere to [Semantic Versioning](https://semver.org/spec/
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-30
+
 ### Changed
 
 - **Run all follows the folder order.** It used to start every folder at once. Now only folders with

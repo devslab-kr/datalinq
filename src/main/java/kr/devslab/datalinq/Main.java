@@ -317,7 +317,7 @@ public final class Main {
 
     private static List<String> aboutLines(Messages msg) {
         return List.of(
-                "DataLinq  v0.1.0",
+                "DataLinq  v0.2.0",
                 msg.get("app.subtitle"),
                 "",
                 "Built with TamboUI",
