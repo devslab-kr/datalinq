@@ -13,7 +13,9 @@ import java.nio.file.Files;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -34,6 +36,7 @@ public final class MigrationContext {
     private final Consumer<String> log;
     private final AppConfig config;
     private final List<Connection> extra = new ArrayList<>();
+    private final Map<String, Connection> shared = new HashMap<>();
 
     public MigrationContext(Connection source, Connection target, Operation operation,
                             boolean dryRun, Consumer<String> log, AppConfig config) {
@@ -61,6 +64,11 @@ public final class MigrationContext {
         return dryRun;
     }
 
+    /** Rows sent to the target per JDBC batch ({@code options.batch-size}, at least 1). */
+    public int batchSize() {
+        return Math.max(1, config.batchSize());
+    }
+
     public void log(String message) {
         log.accept(message);
     }
@@ -72,11 +80,25 @@ public final class MigrationContext {
 
     /**
      * Opens an ADDITIONAL named datasource connection (for handlers that need more than the
-     * operation's source/target). Auto-closed when the operation finishes.
+     * operation's source/target). Auto-closed when the operation finishes. Every call opens a new
+     * connection, so call it once and keep the result rather than calling it per row.
      */
     public Connection connection(String datasource) throws SQLException {
         Connection c = config.connection(datasource);
         extra.add(c);
+        return c;
+    }
+
+    /**
+     * One connection per datasource, reused for the whole operation. Only for helpers that read
+     * their result completely before returning, so no two statements are ever open on it.
+     */
+    Connection sharedConnection(String datasource) throws SQLException {
+        Connection c = shared.get(datasource);
+        if (c == null || c.isClosed()) {
+            c = connection(datasource);
+            shared.put(datasource, c);
+        }
         return c;
     }
 
@@ -89,5 +111,6 @@ public final class MigrationContext {
             }
         }
         extra.clear();
+        shared.clear();
     }
 }

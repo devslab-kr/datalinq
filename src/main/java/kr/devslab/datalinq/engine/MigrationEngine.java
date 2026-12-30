@@ -25,7 +25,7 @@ import java.util.function.Consumer;
  */
 public final class MigrationEngine {
 
-    private static Map<String, MigrationHandler> handlerCache;
+    private static Map<String, ServiceLoader.Provider<MigrationHandler>> handlerCache;
 
     private final AppConfig config;
 
@@ -87,23 +87,25 @@ public final class MigrationEngine {
 
     private int runHandler(MigrationContext ctx) throws Exception {
         String name = ctx.operation().handlerName();
-        MigrationHandler handler = handlers().get(name);
-        if (handler == null) {
+        ServiceLoader.Provider<MigrationHandler> provider = handlers().get(name);
+        if (provider == null) {
             throw new IllegalStateException("no handler named '" + name
                     + "' (available: " + handlers().keySet() + ")");
         }
+        // A handler keeps its context in a field, so operations running at the same time must
+        // never share an instance.
+        MigrationHandler handler = provider.get();
         handler.init(ctx);
         handler.migrate();
         return -1;
     }
 
     /** Handlers discovered once via ServiceLoader - GraalVM registers these at build time. */
-    private static synchronized Map<String, MigrationHandler> handlers() {
+    private static synchronized Map<String, ServiceLoader.Provider<MigrationHandler>> handlers() {
         if (handlerCache == null) {
-            Map<String, MigrationHandler> map = new HashMap<>();
-            for (MigrationHandler h : ServiceLoader.load(MigrationHandler.class)) {
-                map.put(h.name(), h);
-            }
+            Map<String, ServiceLoader.Provider<MigrationHandler>> map = new HashMap<>();
+            ServiceLoader.load(MigrationHandler.class).stream()
+                    .forEach(p -> map.put(p.get().name(), p));
             handlerCache = map;
         }
         return handlerCache;

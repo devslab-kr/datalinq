@@ -4,6 +4,9 @@
  */
 package kr.devslab.datalinq.ui;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * Terminal column-width helpers. A monospace terminal renders East Asian "wide" glyphs (Hangul,
  * CJK) in two cells, so aligning columns by {@link String#length()} drifts once the text mixes
@@ -33,6 +36,32 @@ public final class TextWidth {
             b.append(' ');
         }
         return b.toString();
+    }
+
+    /** Splits {@code s} at spaces into lines of at most {@code width} columns; longer words are cut. */
+    public static List<String> wrap(String s, int width) {
+        List<String> lines = new ArrayList<>();
+        StringBuilder line = new StringBuilder();
+        for (String word : s.strip().split("\\s+")) {
+            if (!line.isEmpty() && of(line.toString()) + 1 + of(word) > width) {
+                lines.add(line.toString());
+                line.setLength(0);
+            }
+            if (!line.isEmpty()) {
+                line.append(' ');
+            }
+            for (int i = 0; i < word.length(); ) {
+                String glyph = Character.toString(word.codePointAt(i));
+                if (!line.isEmpty() && of(line + glyph) > width) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                }
+                line.append(glyph);
+                i += glyph.length();
+            }
+        }
+        lines.add(line.toString());
+        return lines;
     }
 
     private static boolean isWide(int cp) {

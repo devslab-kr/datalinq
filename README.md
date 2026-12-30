@@ -93,7 +93,8 @@ FROM   customers
 
 ```properties
 type=etl
-table=customers       # the target table to INSERT into
+# the target table to INSERT into (comments need their own line)
+table=customers
 ```
 
 ### 5. Run it — dry-run first, always
@@ -172,7 +173,12 @@ sql/
     └── operation.properties     ->  handler=orders
 ```
 
-- Folder `NN_Some_Name` -> order `NN`, menu label `Some Name`.
+- Folder `NN_Some_Name` -> order `NN`, menu label `Some Name`. The number can be of any length, so
+  timestamp prefixes such as `20261230123045_Name` work too.
+- **Run all** (`a` in the TUI) goes through the folders in order. Folders with the **same number** run
+  at the same time (up to `max-parallel`), so give a folder that depends on another a higher number.
+  A folder without a number counts as 9999. In execute mode the run stops after a step with a
+  failure; the rest is logged as skipped.
 - `operation.properties` is optional; a `source.sql` folder defaults to ETL, otherwise SCRIPT.
 
 ## Three operation types
@@ -199,7 +205,10 @@ public class OrdersMigration extends MigrationHandler {
 
 Handlers are resolved by **ServiceLoader** (registered in
 `META-INF/services/kr.devslab.datalinq.engine.MigrationHandler`), not string reflection -
-so a GraalVM native image stays possible.
+so a GraalVM native image stays possible. Every run gets a new handler instance.
+
+`insert(...)` returns the generated key. On PostgreSQL that is the table's serial / identity column,
+in any position. It returns -1 when the table has no numeric generated key.
 
 ## Configuration (`application.yml`)
 
@@ -233,10 +242,10 @@ defaults:
   source: legacy-erp               # used when an operation does not set source=
   target: new-core                 # used when an operation does not set target=
 options:
-  batch-size: 1000
+  batch-size: 1000                 # rows sent to the target per JDBC batch
   dry-run-default: true
   language: en                     # en | ko  (blank = system locale)
-  max-parallel: 4                  # max operations run concurrently (bounds DB connections)
+  max-parallel: 4                  # run all: max same-number folders run at once (bounds DB connections)
   mask-password: true              # DB Connection screen: mask passwords (false = show plain)
   # sql-dir: /path/to/sql          # external migration folder (blank = ./sql)
 ```
@@ -262,7 +271,10 @@ also be edited from inside the app (DB Connection screen) and saved.
 ## Safety
 
 - **dry-run by default** - the target transaction is rolled back, nothing is written.
-- `destructive=true` operations require an explicit confirmation before running.
+- `destructive=true` operations require an explicit confirmation before running in execute mode.
+  Run all asks once and lists every destructive operation. On the command line
+  `run <index> --execute` waits for `y`; without a terminal (cron, CI, a pipe) it refuses with exit
+  code 1 unless you add `--yes`.
 - Each operation runs in **one target transaction**: commit on success, rollback on any error.
 
 ## Install & run
@@ -281,6 +293,7 @@ datalinq init                                     # write editable defaults (i18
 datalinq list                                     # list discovered operations
 datalinq run 0                                    # dry-run operation #0
 datalinq run 0 --execute                          # actually write
+datalinq run 0 --execute --yes                    # same, confirming a destructive operation in a script
 ```
 
 Or run it once without installing: `jbang datalinq@devslab-kr/datalinq`.

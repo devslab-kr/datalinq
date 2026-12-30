@@ -30,9 +30,9 @@ defaults:
   target: new-core            # used when an operation does not set target=
 
 options:
-  batch-size: 1000
+  batch-size: 1000            # rows sent to the target per JDBC batch
   dry-run-default: true
   language: en                # en | ko  (blank = system locale)
-  max-parallel: 4             # max operations run concurrently (virtual threads; bounds DB connections)
+  max-parallel: 4             # run all: max same-number folders run at once (bounds DB connections)
   mask-password: true         # DB Connection screen: mask password values (false = show in plain)
   # sql-dir: /path/to/sql     # external migration folder (blank = ./sql)

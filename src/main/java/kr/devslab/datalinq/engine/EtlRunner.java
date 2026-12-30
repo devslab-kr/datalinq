@@ -22,13 +22,11 @@ import java.util.Collections;
  */
 public final class EtlRunner {
 
-    private static final int BATCH_SIZE = 1000;
-
     public int run(MigrationContext ctx) throws Exception {
         Operation op = ctx.operation();
         if (op.targetTable().isBlank()) {
             throw new IllegalStateException("ETL operation '" + op.id()
-                    + "' needs 'target=<table>' in operation.properties");
+                    + "' needs 'table=<table>' in operation.properties");
         }
         String sourceSql = ctx.sql(sourceFileName(op));
 
@@ -55,6 +53,7 @@ public final class EtlRunner {
                 return count;
             }
 
+            int batchSize = ctx.batchSize();
             int count = 0;
             int pending = 0;
             try (PreparedStatement ps = ctx.target().prepareStatement(insert)) {
@@ -64,7 +63,7 @@ public final class EtlRunner {
                     }
                     ps.addBatch();
                     count++;
-                    if (++pending >= BATCH_SIZE) {
+                    if (++pending >= batchSize) {
                         ps.executeBatch();
                         pending = 0;
                     }

@@ -128,6 +128,7 @@ public final class DataLinqController {
     private Screen screen = Screen.MAIN;
     private Center center = Center.OUTPUT;
     private Entry pendingConfirm;
+    private List<Operation> pendingRunAll = List.of();
     private volatile boolean running;
     private boolean quitRequested;
 
@@ -263,6 +264,11 @@ public final class DataLinqController {
         return pendingConfirm;
     }
 
+    /** The destructive operations a pending run-all waits on; empty when none is pending. */
+    public List<Operation> pendingRunAllDestructive() {
+        return pendingRunAll.stream().filter(Operation::destructive).toList();
+    }
+
     public boolean running() {
         return running;
     }
@@ -354,17 +360,24 @@ public final class DataLinqController {
 
     public void confirmYes() {
         Entry e = pendingConfirm;
-        pendingConfirm = null;
-        center = Center.OUTPUT;
+        List<Operation> all = pendingRunAll;
+        clearPending();
         if (e != null) {
             runMigration(e);
+        } else if (!all.isEmpty()) {
+            runAll(all);
         }
     }
 
     public void confirmNo() {
-        pendingConfirm = null;
-        center = Center.OUTPUT;
+        clearPending();
         log(msg.get("status.cancelled"));
+    }
+
+    private void clearPending() {
+        pendingConfirm = null;
+        pendingRunAll = List.of();
+        center = Center.OUTPUT;
     }
 
     public void back() {
@@ -373,8 +386,7 @@ public final class DataLinqController {
             center = Center.OUTPUT;
             return;
         }
-        center = Center.OUTPUT;
-        pendingConfirm = null;
+        clearPending();
     }
 
     // ---- DB Connection commands ----
@@ -540,8 +552,8 @@ public final class DataLinqController {
 
     /**
      * Persists the edited options. mask-password applies live; a changed sql-dir triggers a
-     * rescan so the menu reflects the new folder immediately. language/batch-size/max-parallel
-     * take effect on the next launch.
+     * rescan so the menu reflects the new folder immediately, and batch-size applies to the next
+     * run. language/max-parallel take effect on the next launch.
      */
     public void saveSettings() {
         int batch = parseIntOr(setBatchSize, settings.batchSize());
@@ -675,7 +687,11 @@ public final class DataLinqController {
         }
     }
 
-    /** Runs all discovered migrations concurrently (bounded by maxParallel virtual threads). */
+    /**
+     * Runs all discovered migrations in folder order; folders sharing a number run concurrently
+     * (bounded by maxParallel). In execute mode it asks first when any of them is destructive -
+     * {@link #confirmYes()} then starts the run - and it stops after a step that failed.
+     */
     public void runAllMigrations() {
         List<Operation> ops = entries.stream()
                 .filter(e -> e.kind() == Entry.Kind.MIGRATION)
@@ -685,19 +701,32 @@ public final class DataLinqController {
             log(msg.get("status.failed", "no migrations"));
             return;
         }
+        if (!dryRun && ops.stream().anyMatch(Operation::destructive)) {
+            pendingRunAll = ops;
+            center = Center.CONFIRM;
+            return;
+        }
+        runAll(ops);
+    }
+
+    private void runAll(List<Operation> ops) {
         running = true;
         center = Center.OUTPUT;
         boolean dry = dryRun;
         log(msg.get("status.running", "ALL (" + ops.size() + ", parallel " + maxParallel + ")"));
         List<BatchRunner.Result> results = new BatchRunner(maxParallel)
-                .runAll(ops, op -> runner.run(op, dry, line -> log(op.displayName() + ": " + line)));
+                .runInOrder(ops, !dry, op -> runner.run(op, dry, line -> log(op.displayName() + ": " + line)));
         long ok = results.stream().filter(BatchRunner.Result::ok).count();
         for (BatchRunner.Result r : results) {
             if (!r.ok()) {
                 log(msg.get("status.failed", r.operation().displayName()) + " - " + r.error());
             }
         }
-        log(msg.get("status.done", "ALL (" + ok + "/" + results.size() + ")"));
+        for (Operation op : ops.subList(results.size(), ops.size())) {
+            log(msg.get("status.skipped", op.displayName()));
+        }
+        String summary = "ALL (" + ok + "/" + ops.size() + ")";
+        log(msg.get(ok == ops.size() ? "status.done" : "status.failed", summary));
         running = false;
     }
 

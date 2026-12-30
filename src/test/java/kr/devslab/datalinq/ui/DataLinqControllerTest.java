@@ -17,6 +17,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,11 @@ class DataLinqControllerTest {
     private static Operation migration(String name, boolean destructive) {
         return new Operation(0, name, name, "", OperationType.SCRIPT, Path.of("."),
                 List.of(), "", "", "", "", destructive, "");
+    }
+
+    private static Operation numbered(int order, String name) {
+        return new Operation(order, name, name, "", OperationType.SCRIPT, Path.of("."),
+                List.of(), "", "", "", "", false, "");
     }
 
     private static DataLinqController controller(DataLinqController.Runner runner, Operation... ops) {
@@ -269,6 +275,60 @@ class DataLinqControllerTest {
         c.runAllMigrations();
         assertEquals(3, runs.get());
         assertFalse(c.running());
+    }
+
+    @Test
+    void runAllInExecuteModeAsksBeforeAnyDestructiveOperation() {
+        List<String> ran = Collections.synchronizedList(new ArrayList<>());
+        DataLinqController c = controller((op, dry, log) -> { ran.add(op.id()); return 1; },
+                migration("Load", false), migration("Reset", true));
+        c.toggleDryRun(); // execute
+
+        c.runAllMigrations();
+        assertEquals(Center.CONFIRM, c.center());
+        assertEquals(List.of("Reset"),
+                c.pendingRunAllDestructive().stream().map(Operation::id).toList());
+        assertEquals(List.of(), ran); // nothing runs before the answer
+
+        c.confirmNo();
+        assertEquals(List.of(), ran);
+        c.confirmYes(); // nothing is pending any more
+        assertEquals(List.of(), ran);
+
+        c.runAllMigrations();
+        c.confirmYes();
+        assertEquals(List.of("Load", "Reset"), ran);
+        assertEquals(Center.OUTPUT, c.center());
+    }
+
+    @Test
+    void runAllDryRunNeedsNoConfirmation() {
+        AtomicInteger runs = new AtomicInteger();
+        DataLinqController c = controller((op, dry, log) -> { assertTrue(dry); return runs.incrementAndGet(); },
+                migration("Reset", true));
+        c.runAllMigrations();
+        assertEquals(1, runs.get());
+    }
+
+    @Test
+    void runAllInExecuteModeStopsAfterAFailedStep() {
+        List<String> ran = Collections.synchronizedList(new ArrayList<>());
+        DataLinqController c = controller((op, dry, log) -> {
+            ran.add(op.id());
+            if (op.id().equals("Backup")) {
+                throw new RuntimeException("disk full");
+            }
+            return 1;
+        }, numbered(1, "Backup"), numbered(2, "Load"));
+
+        c.runAllMigrations(); // dry-run checks every operation
+        assertEquals(List.of("Backup", "Load"), ran);
+
+        ran.clear();
+        c.toggleDryRun();
+        c.runAllMigrations();
+        assertEquals(List.of("Backup"), ran);
+        assertTrue(c.output().contains(MSG.get("status.skipped", "Load")));
     }
 
     // ---- DB Connection ----

@@ -6,6 +6,7 @@ package kr.devslab.datalinq.core;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,7 +19,6 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import static java.util.Comparator.comparing;
-import static java.util.Comparator.comparingInt;
 
 /**
  * Scans an {@code sql/} root and turns each subfolder into an {@link Operation}.
@@ -26,10 +26,13 @@ import static java.util.Comparator.comparingInt;
  * Convention: folder {@code NN_Some_Name} -> order {@code NN}, label {@code "Some Name"}.
  * Type is inferred (see {@link #inferType}); an optional {@code operation.properties}
  * file can override description / source / target / table / handler / destructive / confirm.
+ * The number may have any length, so timestamp prefixes such as {@code 20261230123045_Name} work.
  */
 public final class OperationScanner {
 
     private static final Pattern PREFIX = Pattern.compile("^(\\d+)[_-](.+)$");
+    private static final BigInteger UNNUMBERED = BigInteger.valueOf(9999);
+    private static final BigInteger MAX_ORDER = BigInteger.valueOf(Operation.ORDER_OVERFLOW);
 
     private final Path root;
 
@@ -48,7 +51,7 @@ public final class OperationScanner {
         try (Stream<Path> dirs = Files.list(root)) {
             return dirs.filter(Files::isDirectory)
                     .map(this::toOperation)
-                    .sorted(comparingInt(Operation::order).thenComparing(Operation::id))
+                    .sorted(comparing((Operation op) -> number(op.id())).thenComparing(Operation::id))
                     .toList();
         }
     }
@@ -56,7 +59,7 @@ public final class OperationScanner {
     private Operation toOperation(Path dir) {
         String folder = dir.getFileName().toString();
         Matcher m = PREFIX.matcher(folder);
-        int order = m.matches() ? Integer.parseInt(m.group(1)) : 9999;
+        int order = number(folder).min(MAX_ORDER).intValue();
         String displayName = (m.matches() ? m.group(2) : folder).replace('_', ' ');
 
         List<Path> sqlFiles = listSql(dir);
@@ -75,6 +78,11 @@ public final class OperationScanner {
 
         return new Operation(order, folder, displayName, description, type, dir, sqlFiles,
                 sourceDb, targetDb, targetTable, handlerName, destructive, confirmText);
+    }
+
+    private static BigInteger number(String folder) {
+        Matcher m = PREFIX.matcher(folder);
+        return m.matches() ? new BigInteger(m.group(1)) : UNNUMBERED;
     }
 
     private static OperationType inferType(String hint, String handlerName, List<Path> sqlFiles) {

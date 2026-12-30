@@ -46,6 +46,8 @@ public final class DataLinqApp extends ToolkitApp {
     /** Minimum underlined width of a DB field value, so empty fields still show an input line. */
     private static final int FIELD_WIDTH = 24;
 
+    private static final int CONFIRM_WIDTH = 56;
+
     private final DataLinqController c;
     private final List<String> logo;
     private final List<String> about;
@@ -166,19 +168,38 @@ public final class DataLinqApp extends ToolkitApp {
 
     private Element confirmDialog() {
         Entry e = c.pendingConfirm();
-        String label = e != null ? e.label() : "";
-        String confirm = (e != null && !e.operation().confirmText().isEmpty())
-                ? e.operation().confirmText()
-                : c.msg().get("confirm.destructiveDefault");
-        return dialog(c.msg().get("confirm.title"),
-                text("!  " + label).red().bold(),
-                text(""),
-                text(confirm).overflow(Overflow.WRAP_WORD),
-                text(""),
-                text(c.msg().get("confirm.prompt")).yellow())
+        Element prompt = text(c.msg().get("confirm.prompt")).yellow();
+        String title = c.msg().get("confirm.title");
+        List<Element> lines = new ArrayList<>();
+        if (e != null) {
+            addConfirm(lines, e.operation());
+            lines.add(text(""));
+            lines.add(prompt);
+        } else {
+            // Run-all: the prompt comes first, so a long list can never push it off a small screen.
+            lines.add(prompt);
+            List<Operation> ops = c.pendingRunAllDestructive();
+            title += " (" + ops.size() + ")";
+            for (Operation op : ops) {
+                lines.add(text(""));
+                addConfirm(lines, op);
+            }
+        }
+        return dialog(title, lines.toArray(new Element[0]))
                 .rounded()
                 .borderColor(Color.RED)
-                .width(56);
+                .width(CONFIRM_WIDTH);
+    }
+
+    private void addConfirm(List<Element> lines, Operation op) {
+        String confirm = op.confirmText().isEmpty()
+                ? c.msg().get("confirm.destructiveDefault")
+                : op.confirmText();
+        lines.add(text("!  " + op.displayName()).red().bold());
+        // The dialog sizes itself by counting its children, so each wrapped line is its own child.
+        for (String line : TextWidth.wrap(confirm, CONFIRM_WIDTH - 4)) {
+            lines.add(text(line));
+        }
     }
 
     private Element outputContent() {
