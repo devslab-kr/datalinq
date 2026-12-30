@@ -93,7 +93,8 @@ FROM   customers
 
 ```properties
 type=etl
-table=customers       # INSERT 대상 타겟 테이블
+# INSERT 대상 타겟 테이블 (주석은 따로 한 줄에 써야 합니다)
+table=customers
 ```
 
 ### 5. 실행 — 항상 dry-run 먼저
@@ -172,7 +173,11 @@ sql/
     └── operation.properties     ->  handler=orders
 ```
 
-- 폴더 `NN_Some_Name` -> 순서 `NN`, 메뉴 라벨 `Some Name`.
+- 폴더 `NN_Some_Name` -> 순서 `NN`, 메뉴 라벨 `Some Name`. 숫자 길이에는 제한이 없어
+  `20261230123045_Name` 같은 타임스탬프도 쓸 수 있습니다.
+- **전체 실행**(TUI에서 `a`)은 폴더 순서대로 진행합니다. **번호가 같은** 폴더는 동시에 실행되므로
+  (`max-parallel` 개까지), 다른 폴더에 의존하는 폴더에는 더 큰 번호를 붙이세요. 번호가 없는 폴더는
+  9999번으로 칩니다. 실행 모드에서는 실패한 단계 뒤에서 멈추고, 남은 작업은 건너뛴 것으로 출력합니다.
 - `operation.properties` 는 선택사항입니다. `source.sql` 이 있으면 기본 ETL, 없으면 SCRIPT.
 
 ## 세 가지 작업 유형
@@ -199,7 +204,10 @@ public class OrdersMigration extends MigrationHandler {
 
 Handler는 문자열 리플렉션이 아니라 **ServiceLoader**로 해석됩니다
 (`META-INF/services/kr.devslab.datalinq.engine.MigrationHandler` 에 등록) — 그래서 GraalVM
-네이티브 이미지 가능성이 열려 있습니다.
+네이티브 이미지 가능성이 열려 있습니다. 실행할 때마다 핸들러 인스턴스를 새로 만듭니다.
+
+`insert(...)` 는 생성된 키를 돌려줍니다. PostgreSQL에서는 위치와 상관없이 테이블의 serial / identity
+컬럼 값입니다. 숫자형 생성 키가 없는 테이블이면 -1을 돌려줍니다.
 
 ## 설정 (`application.yml`)
 
@@ -233,10 +241,10 @@ defaults:
   source: legacy-erp               # 작업이 source= 를 지정하지 않을 때 사용
   target: new-core                 # 작업이 target= 을 지정하지 않을 때 사용
 options:
-  batch-size: 1000
+  batch-size: 1000                 # JDBC 배치 한 번에 타겟으로 보내는 행 수
   dry-run-default: true
   language: en                     # en | ko  (빈 값 = 시스템 로캘)
-  max-parallel: 4                  # 동시 실행 작업 수(DB 연결 수를 제한)
+  max-parallel: 4                  # 전체 실행: 번호가 같은 폴더를 동시에 실행하는 최대 수(DB 연결 수를 제한)
   mask-password: true              # DB 연결 화면: 비밀번호 마스킹(false = 평문 표시)
   # sql-dir: /path/to/sql          # 외부 마이그레이션 폴더(빈 값 = ./sql)
 ```
@@ -262,7 +270,9 @@ options:
 ## 안전장치
 
 - **기본이 dry-run** — 타겟 트랜잭션을 롤백하므로 아무것도 쓰지 않습니다.
-- `destructive=true` 작업은 실행 전 명시적 확인을 요구합니다.
+- `destructive=true` 작업은 실행 모드에서 실행 전 명시적 확인을 요구합니다. 전체 실행은 파괴적
+  작업을 모두 보여 주고 한 번 묻습니다. 명령줄의 `run <index> --execute` 는 `y` 입력을 기다리며,
+  터미널이 없으면(cron, CI, 파이프) `--yes` 를 붙이지 않는 한 실행하지 않고 종료 코드 1로 끝납니다.
 - 각 작업은 **하나의 타겟 트랜잭션** 안에서 실행: 성공 시 커밋, 오류 시 롤백.
 
 ## 설치 & 실행
@@ -281,6 +291,7 @@ datalinq init                                     # 편집용 기본값 생성 (
 datalinq list                                     # 발견된 작업 목록
 datalinq run 0                                    # 0번 작업 dry-run
 datalinq run 0 --execute                          # 실제 쓰기
+datalinq run 0 --execute --yes                    # 스크립트에서 파괴적 작업까지 확인하고 실행
 ```
 
 설치 없이 한 번만 실행하려면: `jbang datalinq@devslab-kr/datalinq`.

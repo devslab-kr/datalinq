@@ -15,6 +15,8 @@ import kr.devslab.datalinq.ui.DataLinqApp;
 import kr.devslab.datalinq.ui.DataLinqController;
 import kr.devslab.datalinq.ui.Logo;
 
+import java.io.BufferedReader;
+import java.io.Console;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -37,7 +39,10 @@ import java.util.Locale;
  *   i18n [lang]                 inspect translated UI strings
  *   logo                        print the header logo
  *   driver [name]               list / download extra JDBC drivers (into ~/.datalinq/drivers)
- *   run &lt;index&gt; [--execute]     run one (default = dry-run; --execute actually writes)
+ *   run &lt;index&gt; [--execute] [--yes]
+ *                               run one (default = dry-run; --execute actually writes; a
+ *                               destructive operation then asks first, --yes answers yes;
+ *                               without a terminal to ask on it only runs with --yes)
  * </pre>
  */
 public final class Main {
@@ -65,7 +70,13 @@ public final class Main {
             case "i18n" -> printI18n(home, config, args);
             case "logo" -> Logo.load(home.resolve("branding/logo.txt")).forEach(System.out::println);
             case "driver" -> manageDriver(args);
-            case "run" -> runOne(ops, config, args);
+            case "run" -> {
+                int exit = runOne(ops, new MigrationEngine(config)::run, args,
+                        interactive() ? new BufferedReader(System.console().reader()) : null);
+                if (exit != 0) {
+                    System.exit(exit);
+                }
+            }
             default -> {
                 System.err.println("unknown command: " + cmd);
                 System.exit(2);
@@ -130,7 +141,8 @@ public final class Main {
             DataLinq migration folders
             ==========================
             Each subfolder here becomes a menu item. Name them NN_Title (the number sets the
-            run order, the rest becomes the label): e.g. 01_Customers, 02_Orders.
+            run order, the rest becomes the label): e.g. 01_Customers, 02_Orders. "Run all" follows
+            that order; folders with the same number may run at the same time.
 
             sql/NN_Title/
               *.sql                  the statements, run in filename order
@@ -203,7 +215,7 @@ public final class Main {
             }
         }
         System.out.println();
-        System.out.println("run:  ... run <index> [--execute]   (default = dry-run)");
+        System.out.println("run:  ... run <index> [--execute] [--yes]   (default = dry-run)");
     }
 
     private static void printConfig(AppConfig cfg, Path sqlRoot) {
@@ -232,17 +244,59 @@ public final class Main {
         }
     }
 
-    private static void runOne(List<Operation> ops, AppConfig config, String[] args) throws Exception {
+    /**
+     * Runs one operation; returns the process exit code.
+     *
+     * @param in where to read the answer to a confirmation, or null when nobody can be asked
+     */
+    static int runOne(List<Operation> ops, DataLinqController.Runner runner, String[] args,
+                      BufferedReader in) throws Exception {
         if (args.length < 2) {
-            System.err.println("usage: run <index> [--execute]");
-            System.exit(2);
-            return;
+            System.err.println("usage: run <index> [--execute] [--yes]");
+            return 2;
         }
         Operation op = ops.get(Integer.parseInt(args[1]));
-        boolean dryRun = !(args.length > 2 && args[2].equals("--execute"));
+        List<String> flags = List.of(args).subList(2, args.length);
+        boolean dryRun = !flags.contains("--execute");
+        if (op.destructive() && !dryRun && !flags.contains("--yes") && !confirm(op, in)) {
+            System.err.println("cancelled - nothing was run");
+            return 1;
+        }
         System.out.println("> " + op.displayName() + (dryRun ? "  [dry-run]" : "  [EXECUTE]"));
-        new MigrationEngine(config).run(op, dryRun, line -> System.out.println("    " + line));
+        runner.run(op, dryRun, line -> System.out.println("    " + line));
         System.out.println("done.");
+        return 0;
+    }
+
+    /** Only an explicit y / yes confirms; without a terminal the answer is no. */
+    private static boolean confirm(Operation op, BufferedReader in) throws IOException {
+        System.err.println("(!) " + op.displayName() + " is destructive. " + (op.confirmText().isEmpty()
+                ? "This operation cannot be undone. Continue?" : op.confirmText()));
+        if (in == null) {
+            System.err.println("no terminal to confirm on - add --yes to run it from a script");
+            return false;
+        }
+        System.err.print("Type y to run it, anything else to cancel: ");
+        System.err.flush();
+        String answer = in.readLine();
+        return answer != null && List.of("y", "yes").contains(answer.trim().toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * Whether stdin and stdout are a real terminal. Reading a redirected stdin could block forever
+     * in a scheduled job. JDK 22+ returns a console even when redirected and tells through
+     * Console.isTerminal(), which the Java 21 API does not have yet.
+     */
+    private static boolean interactive() {
+        Console console = System.console();
+        if (console == null) {
+            return false;
+        }
+        try {
+            return (boolean) Console.class.getMethod("isTerminal").invoke(console);
+        } catch (ReflectiveOperationException e) {
+            return true; // Java 21: a console exists only on a terminal
+        }
     }
 
     private static void launchTui(Home home, AppConfig config) throws Exception {

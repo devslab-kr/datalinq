@@ -25,10 +25,12 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end engine tests against real databases: PostgreSQL as the SOURCE and MariaDB as the
@@ -144,7 +146,59 @@ class MigrationEngineDbTest {
         assertEquals(3, count(TARGET, "base_data"), "dry-run must not execute the script");
     }
 
+    @Test
+    void operationsSharingAHandlerDoNotMixTheirContexts() throws Exception {
+        exec(TARGET,
+                "DROP TABLE IF EXISTS handler_runs",
+                "CREATE TABLE handler_runs (op VARCHAR(100))");
+        handlerFolder("01_East", "test-overlapping");
+        handlerFolder("01_West", "test-overlapping");
+        List<Operation> ops = new OperationScanner(sqlRoot).scan();
+
+        MigrationEngine engine = new MigrationEngine(config);
+        List<BatchRunner.Result> results = new BatchRunner(2).runAll(ops, op -> engine.run(op, false, line -> { }));
+
+        assertEquals(List.of(), results.stream().map(BatchRunner.Result::error).filter(Objects::nonNull).toList());
+        assertEquals("01_East,01_West",
+                scalar(TARGET, "SELECT GROUP_CONCAT(op ORDER BY op) FROM handler_runs"));
+    }
+
+    @Test
+    void insertReturnsTheGeneratedKeyWhereverTheColumnIs() throws Exception {
+        for (JdbcDatabaseContainer<?> target : List.of(SOURCE, TARGET)) {
+            boolean postgres = target == SOURCE;
+            exec(target,
+                    "DROP TABLE IF EXISTS order_items",
+                    "DROP TABLE IF EXISTS orders",
+                    postgres
+                            ? "CREATE TABLE orders (customer_id INT, order_no TEXT, id SERIAL PRIMARY KEY)"
+                            : "CREATE TABLE orders (customer_id INT, order_no TEXT, id INT AUTO_INCREMENT PRIMARY KEY)",
+                    "INSERT INTO orders (customer_id, order_no) VALUES (1, 'old'), (2, 'old')",
+                    "CREATE TABLE order_items (product TEXT, order_id INT)");
+            config.setDefaultTarget(postgres ? "src" : "tgt");
+            logLines.clear();
+            handlerFolder("01_Orders", "test-key-not-first");
+
+            new MigrationEngine(config).run(scanOne(), false, log);
+
+            assertEquals(3, scalar(target, "SELECT order_id FROM order_items WHERE product = 'pen'"));
+            assertTrue(logLines.contains("no key: -1"), logLines.toString());
+        }
+    }
+
+    @Test
+    void readingHelpersReuseOneConnectionPerDatasource() throws Exception {
+        handlerFolder("01_Loop", "test-row-loop");
+        new MigrationEngine(config).run(scanOne(), false, log);
+        assertTrue(logLines.contains("connections: 1"), logLines.toString());
+    }
+
     // ---- helpers ----
+
+    private void handlerFolder(String folder, String handler) throws Exception {
+        Path dir = Files.createDirectories(sqlRoot.resolve(folder));
+        Files.writeString(dir.resolve("operation.properties"), "handler=" + handler + "\n");
+    }
 
     private Operation etl(String folder, String sourceSql, String table) throws Exception {
         Path dir = Files.createDirectories(sqlRoot.resolve(folder));

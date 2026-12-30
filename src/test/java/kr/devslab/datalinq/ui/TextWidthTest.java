@@ -6,6 +6,8 @@ package kr.devslab.datalinq.ui;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,5 +46,11 @@ class TextWidthTest {
     @Test
     void mixedAsciiAndHangul() {
         assertTrue(TextWidth.of("DB 연결") == 2 + 1 + 4); // "DB" + space + 연결(2 glyphs)
+    }
+
+    @Test
+    void wrapKeepsEveryWordWithinTheWidth() {
+        assertEquals(List.of("모두 삭제", "할까요?", "yes"), TextWidth.wrap("모두 삭제 할까요? yes", 9));
+        assertEquals(List.of("a", "abcd", "ef"), TextWidth.wrap("a abcdef", 4));
     }
 }

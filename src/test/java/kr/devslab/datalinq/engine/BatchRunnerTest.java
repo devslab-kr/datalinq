@@ -10,7 +10,10 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -74,5 +77,49 @@ class BatchRunnerTest {
         assertTrue(results.stream().anyMatch(r -> r.ok() && r.rows() == 1));
         BatchRunner.Result failed = results.stream().filter(r -> !r.ok()).findFirst().orElseThrow();
         assertEquals("kaboom", failed.error());
+    }
+
+    @Test
+    void anErrorIsAFailureOfItsOperationAndStopsTheRun() {
+        List<Operation> ops = List.of(step(1, "a", false), step(2, "b", false));
+        List<BatchRunner.Result> results = new BatchRunner(2).runInOrder(ops, true, o -> {
+            throw new NoClassDefFoundError("missing/Driver");
+        });
+        assertEquals(1, results.size());
+        assertEquals(ops.get(0), results.get(0).operation());
+        assertTrue(results.get(0).error().contains("missing/Driver"), results.get(0).error());
+    }
+
+    @Test
+    void inOrderOnlyOverlapsOperationsWithTheSameNumber() {
+        List<Operation> ops = List.of(step(1, "a", false), step(1, "b", false),
+                step(1, "reset", true), step(2, "c", false),
+                step(Operation.ORDER_OVERFLOW, "20260101000000_x", false),
+                step(Operation.ORDER_OVERFLOW, "20260102000000_y", false));
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        CountDownLatch bothInStepOne = new CountDownLatch(2);
+
+        List<BatchRunner.Result> results = new BatchRunner(4).runInOrder(ops, true, o -> {
+            events.add("start " + o.id());
+            if (o.order() == 1 && !o.destructive()) {
+                bothInStepOne.countDown();
+                assertTrue(bothInStepOne.await(10, TimeUnit.SECONDS), "a and b should overlap");
+            } else {
+                Thread.sleep(30);
+            }
+            events.add("end " + o.id());
+            return 1;
+        });
+
+        assertEquals(ops, results.stream().map(BatchRunner.Result::operation).toList());
+        assertTrue(results.stream().allMatch(BatchRunner.Result::ok));
+        assertEquals(List.of("start reset", "end reset", "start c", "end c",
+                "start 20260101000000_x", "end 20260101000000_x",
+                "start 20260102000000_y", "end 20260102000000_y"), events.subList(4, events.size()));
+    }
+
+    private static Operation step(int order, String id, boolean destructive) {
+        return new Operation(order, id, id, "", OperationType.HANDLER, Path.of("."),
+                List.of(), "", "", "", "h", destructive, "");
     }
 }

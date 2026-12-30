@@ -8,6 +8,33 @@ and the project aims to adhere to [Semantic Versioning](https://semver.org/spec/
 
 ## [Unreleased]
 
+### Changed
+
+- **Run all follows the folder order.** It used to start every folder at once. Now only folders with
+  the same number run at the same time (up to `max-parallel`), a destructive operation always runs
+  alone, and in execute mode the run stops after a step with a failure.
+- `datalinq run <index> --execute` asks before a `destructive=true` operation. Without a terminal it
+  refuses with exit code 1. **Scripts that run destructive operations need the new `--yes` flag.**
+
+### Fixed
+
+- Run all (`a`) executed `destructive=true` operations without the confirmation a single run needs.
+  It now asks once and lists all of them.
+- The confirmation dialog cut off long `confirm=` texts.
+- Operations that share a `handler=` could mix up their connections and dry-run flag when run at the
+  same time. Every run now gets its own handler instance.
+- `MigrationHandler.insert()` on PostgreSQL returned the first column instead of the generated key
+  when the key was not the first column. Inserting into a table without a generated key could fail.
+  It now returns -1 when there is no numeric key, also for drivers that report NULL or a ROWID.
+- A migration that failed with a Java `Error`, such as a missing class, broke run all itself. It now
+  counts as a failure of that migration.
+- `options.batch-size` was ignored; ETL and `insertBatch()` now use it.
+- A folder number too large for an int, such as a timestamp, crashed every command.
+- `lookup()` and `queryFrom()` opened a new connection on every call. They now reuse one connection
+  per datasource until the operation ends.
+- The ETL error for a missing table named the wrong key (`target=` instead of `table=`).
+- The README quick start put a comment behind `table=customers`, which became part of the table name.
+
 ## [0.1.0] - 2026-06-14
 
 First functional cut: a cross-vendor JDBC data-migration tool with a TamboUI front-end.

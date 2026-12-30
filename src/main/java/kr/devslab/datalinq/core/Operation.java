@@ -10,7 +10,8 @@ import java.util.List;
 /**
  * One menu item discovered from an {@code sql/} subfolder.
  *
- * @param order        sort order parsed from the numeric folder prefix ({@code 01_...})
+ * @param order        sort order parsed from the numeric folder prefix ({@code 01_...});
+ *                     {@link #ORDER_OVERFLOW} when the number does not fit an int
  * @param id           the raw folder name (stable identifier)
  * @param displayName  human label (prefix stripped, underscores -> spaces)
  * @param description  optional description from operation.properties
@@ -38,4 +39,7 @@ public record Operation(
         String handlerName,
         boolean destructive,
         String confirmText) {
+
+    /** {@link #order()} of a folder whose number is too large for an int (e.g. a timestamp). */
+    public static final int ORDER_OVERFLOW = Integer.MAX_VALUE;
 }

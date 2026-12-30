@@ -10,6 +10,7 @@ import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -32,6 +33,8 @@ import java.util.Map;
  *
  * <p>Reads come from the SOURCE (or any named datasource via {@link #queryFrom}); writes go
  * to the TARGET and honor dry-run. The engine wraps the whole run in one target transaction.
+ *
+ * <p>Every run gets a new instance, so instance fields are private to one operation.
  */
 public abstract class MigrationHandler {
 
@@ -57,7 +60,7 @@ public abstract class MigrationHandler {
 
     /** Runs an arbitrary SELECT against a NAMED datasource (for joining a second source). */
     protected List<Row> queryFrom(String datasource, String sql) throws SQLException {
-        return runQuery(ctx.connection(datasource), sql);
+        return runQuery(ctx.sharedConnection(datasource), sql);
     }
 
     /**
@@ -66,7 +69,7 @@ public abstract class MigrationHandler {
      */
     protected Map<String, Object> lookup(String datasource, String sql) throws SQLException {
         Map<String, Object> map = new LinkedHashMap<>();
-        try (Statement st = ctx.connection(datasource).createStatement();
+        try (Statement st = ctx.sharedConnection(datasource).createStatement();
              ResultSet rs = st.executeQuery(sql)) {
             while (rs.next()) {
                 map.put(rs.getString(1), rs.getObject(2));
@@ -77,7 +80,12 @@ public abstract class MigrationHandler {
 
     // ---- writes (TARGET, honor dry-run) ----
 
-    /** Inserts one row into a TARGET table; returns the generated key (or -1). */
+    /**
+     * Inserts one row into a TARGET table; returns the generated key, or -1 when there is no
+     * numeric generated key. On PostgreSQL the key is the table's serial / identity column, in
+     * whatever position it is; without one, the first column if it is numeric and not in
+     * {@code values} (e.g. filled by a trigger).
+     */
     protected long insert(String table, Map<String, Object> values) throws SQLException {
         List<String> cols = new ArrayList<>(values.keySet());
         String sql = insertSql(table, cols);
@@ -90,7 +98,11 @@ public abstract class MigrationHandler {
             ps.executeUpdate();
             try (ResultSet keys = ps.getGeneratedKeys()) {
                 if (keys.next()) {
-                    return keys.getLong(1);
+                    int column = keyColumn(keys.getMetaData(), values);
+                    if (column > 0) {
+                        long key = keys.getLong(column);
+                        return keys.wasNull() ? -1L : key;
+                    }
                 }
             }
         }
@@ -108,13 +120,22 @@ public abstract class MigrationHandler {
             ctx.log("[dry-run] " + sql + "  x" + rows.size());
             return rows.size();
         }
+        int batchSize = ctx.batchSize();
+        int pending = 0;
         try (PreparedStatement ps = ctx.target().prepareStatement(sql)) {
             for (Map<String, Object> row : rows) {
                 bind(ps, cols, row);
                 ps.addBatch();
+                if (++pending >= batchSize) {
+                    ps.executeBatch();
+                    pending = 0;
+                }
             }
-            return ps.executeBatch().length;
+            if (pending > 0) {
+                ps.executeBatch();
+            }
         }
+        return rows.size();
     }
 
     /**
@@ -147,6 +168,34 @@ public abstract class MigrationHandler {
     }
 
     // ---- internals ----
+
+    /**
+     * Finds the generated key in a {@code getGeneratedKeys()} result, or 0 if there is none. Most
+     * drivers return just the key; PostgreSQL returns the whole inserted row.
+     */
+    private static int keyColumn(ResultSetMetaData md, Map<String, Object> values) throws SQLException {
+        int n = md.getColumnCount();
+        if (n > 1) {
+            for (int i = 1; i <= n; i++) {
+                if (md.isAutoIncrement(i)) {
+                    return i;
+                }
+            }
+        }
+        if (!isNumeric(md.getColumnType(1))) {
+            return 0; // e.g. a UUID key, or Oracle's ROWID
+        }
+        String first = md.getColumnLabel(1);
+        return n == 1 || values.keySet().stream().noneMatch(first::equalsIgnoreCase) ? 1 : 0;
+    }
+
+    private static boolean isNumeric(int sqlType) {
+        return switch (sqlType) {
+            case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT,
+                 Types.NUMERIC, Types.DECIMAL -> true;
+            default -> false;
+        };
+    }
 
     private static List<Row> runQuery(Connection connection, String sql) throws SQLException {
         List<Row> rows = new ArrayList<>();
